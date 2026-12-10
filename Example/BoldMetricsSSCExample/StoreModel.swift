@@ -58,6 +58,19 @@ final class StoreModel: ObservableObject {
         useUIKit = args.bool(forKey: "useUIKit")
         useBridgeInit = args.bool(forKey: "useBridgeInit")
         productIndex = args.integer(forKey: "productIndex")
+        if let env = args.string(forKey: "environment"),
+           let choice = EnvironmentChoice.allCases.first(where: { "\($0)" == env }) {
+            environment = choice
+        }
+        applyConfig()
+    }
+
+    /// The test checkout page runs on https://checkout.example.com/ (see WebCheckoutScreen).
+    static let webCheckoutDomains = ["example.com"]
+
+    /// Global config: also (re)writes the web checkout cookies.
+    func applyConfig() {
+        SSC.configure(config)
     }
 
     var fixture: FixtureProduct? { products.indices.contains(productIndex) ? products[productIndex] : nil }
@@ -68,7 +81,8 @@ final class StoreModel: ObservableObject {
             environment: environment.environment,
             locale: locale.isEmpty ? nil : locale,
             productDelivery: useBridgeInit ? .bridge : .userScript,
-            debug: true
+            debug: true,
+            webCheckoutDomains: Self.webCheckoutDomains
         )
     }
 

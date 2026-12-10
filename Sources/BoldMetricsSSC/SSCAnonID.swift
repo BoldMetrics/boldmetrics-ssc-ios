@@ -26,8 +26,12 @@ public enum SSCAnonID {
         return fresh
     }
 
-    /// Forgets the stored ID (for a "reset" in the host's privacy settings).
+    /// Forgets the stored ID (for a "reset" in the host's privacy settings). When
+    /// `webCheckoutDomains` is set in the global config, also removes the `bm` cookie from those
+    /// domains; the new ID is written there on the next refresh (`SSC.configure` or a stored
+    /// recommendation ID).
     public static func reset(defaults: UserDefaults = .standard) {
         defaults.removeObject(forKey: defaultsKey)
+        SSCWebCheckout.expire(cookie: SSCWebCheckout.shopperCookieName, config: SSC.config)
     }
 }

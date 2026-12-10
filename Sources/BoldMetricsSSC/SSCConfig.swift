@@ -46,8 +46,14 @@ public struct SSCConfig: Sendable {
     public var productDelivery: SSCProductDelivery
     /// Seconds to wait for `bmi_ssc_loaded` before reporting `.timeout`.
     public var loadTimeout: TimeInterval
-    /// Makes the web view inspectable in Safari (iOS 16.4+).
+    /// Makes the web view inspectable in Safari (iOS 16.4+) and logs what the SDK skips.
     public var debug: Bool
+    /// Hosts of a web checkout the app shows in a `WKWebView`, e.g. `["example.com"]`. When set, the
+    /// SDK writes the web widget's `bm` and `bmRecIds` cookies on these domains (and their
+    /// subdomains) in `WKWebsiteDataStore.default()`, so the client's web purchase script on the
+    /// checkout page reports the order as on the web. Bare hosts only: a leading `.` is removed;
+    /// URLs, IP addresses and empty entries are ignored. Empty (the default) turns it off.
+    public var webCheckoutDomains: [String]
 
     public init(
         client: String,
@@ -57,7 +63,8 @@ public struct SSCConfig: Sendable {
         anonId: String? = nil,
         productDelivery: SSCProductDelivery = .userScript,
         loadTimeout: TimeInterval = 10,
-        debug: Bool = false
+        debug: Bool = false,
+        webCheckoutDomains: [String] = []
     ) {
         self.client = client
         self.environment = environment
@@ -67,6 +74,7 @@ public struct SSCConfig: Sendable {
         self.productDelivery = productDelivery
         self.loadTimeout = loadTimeout
         self.debug = debug
+        self.webCheckoutDomains = webCheckoutDomains
     }
 }
 
@@ -80,9 +88,13 @@ public enum SSC {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var _config: SSCConfig?
 
+    /// Sets the config used by every sheet that isn't given its own. Also writes the web
+    /// checkout cookies when `webCheckoutDomains` is set (call it again after a config change).
     public static func configure(_ config: SSCConfig) {
-        lock.lock(); defer { lock.unlock() }
+        lock.lock()
         _config = config
+        lock.unlock()
+        SSCWebCheckout.refresh(config: config)
     }
 
     public static var config: SSCConfig? {

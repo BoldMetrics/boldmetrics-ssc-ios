@@ -61,7 +61,7 @@ struct ProductPage: View {
             config: model.config,
             callbacks: model.callbacks
         )
-        .sheet(isPresented: $showDrawer) { DebugDrawer().environmentObject(model) }
+        .sheet(isPresented: $showDrawer, onDismiss: model.applyConfig) { DebugDrawer().environmentObject(model) }
     }
 
     @ViewBuilder
@@ -99,6 +99,15 @@ struct ProductPage: View {
             }
             .buttonStyle(.borderedProminent)
             .disabled(model.selectedSize == nil)
+
+            // Pushed like a checkout step; the test page lives in WebCheckout/.
+            NavigationLink {
+                WebCheckoutScreen().environmentObject(model)
+            } label: {
+                Label("Web checkout", systemImage: "safari").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .accessibilityIdentifier("webCheckout")
 
             EventLog(entries: model.log)
         }
@@ -184,6 +193,12 @@ struct DebugDrawer: View {
                 Section("Shopper") {
                     Text("anon_id \(SSCAnonID.resolve())").font(.caption.monospaced())
                     Button("Reset anon_id") { SSCAnonID.reset() }
+                }
+                Section("Recommendation IDs (web checkout: \(StoreModel.webCheckoutDomains.joined(separator: ", ")))") {
+                    let recIds = SSCRecIDs.all().sorted { $0.key < $1.key }
+                    if recIds.isEmpty { Text("None yet").foregroundColor(.secondary) }
+                    ForEach(recIds, id: \.key) { Text("\($0.key): \($0.value)").font(.caption.monospaced()) }
+                    Button("Reset rec IDs") { SSCRecIDs.reset() }
                 }
                 Section("Callback log") {
                     Button("Clear") { model.log.removeAll() }

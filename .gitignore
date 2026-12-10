@@ -16,3 +16,6 @@ Package.resolved
 
 # Misc
 *.log
+
+# Example app: local build of the purchase script (not ours to publish; see README)
+Example/BoldMetricsSSCExample/WebCheckout/purchase.js
