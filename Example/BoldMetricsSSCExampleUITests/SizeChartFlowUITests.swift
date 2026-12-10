@@ -133,6 +133,27 @@ final class SizeChartFlowUITests: XCTestCase {
         XCTAssertTrue(result.label.hasPrefix("PASS"), result.label)
     }
 
+    /// Native checkout (case A) against the staging embed and the staging purchase endpoint: get a
+    /// recommendation, add to cart, tap Place order. Sends a real test order, so it runs only when
+    /// SSC_PLACE_TEST_ORDER=1 (TEST_RUNNER_SSC_PLACE_TEST_ORDER=1 on the xcodebuild command line).
+    func testPlaceOrderReportsPurchase() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["SSC_PLACE_TEST_ORDER"] == "1",
+                          "sends a real order to the staging endpoint; set SSC_PLACE_TEST_ORDER=1")
+        launch(["-environment", "staging"])
+        runFlow(expectSizeId: nil, variant: nil)
+        XCTAssertTrue(app.webViews.firstMatch.waitForNonExistence(timeout: 10))
+        let place = app.buttons["placeOrder"]
+        XCTAssertTrue(place.waitForExistence(timeout: 10))
+        if !place.isHittable { app.swipeUp() }
+        place.tap()
+        let reported = waitForLog("trackPurchase sdk-test-ios-", timeout: 5)
+            && app.staticTexts.matching(NSPredicate(format: "identifier == 'eventLog' AND label ENDSWITH ': reported'"))
+                .firstMatch.waitForExistence(timeout: 40)
+        shot("place-order")
+        print("EVENT LOG:\n" + logLines().reversed().joined(separator: "\n"))
+        XCTAssertTrue(reported, logLines().joined(separator: "\n"))
+    }
+
     /// Swipe-dismiss → exactly one onClose, page closed through BoldMetricsEmbed.close().
     func testSwipeDismissReportsOneClose() {
         launch()
