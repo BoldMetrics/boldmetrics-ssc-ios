@@ -33,6 +33,11 @@ final class SizeChartFlowUITests: XCTestCase {
     func type(_ field: XCUIElement, _ text: String) {
         XCTAssertTrue(field.waitForExistence(timeout: 15), field.description)
         field.tap()
+        // The staging page can still be moving focus when the next field is tapped.
+        if !((field.value(forKey: "hasKeyboardFocus") as? Bool) ?? true) {
+            sleep(1)
+            field.tap()
+        }
         field.typeText(text)
     }
 
@@ -71,7 +76,7 @@ final class SizeChartFlowUITests: XCTestCase {
     func runFlow(expectSizeId: String?, variant: String?, answers: [String] = ["5", "10", "180", "33", "32"]) {
         app.buttons["findMySize"].tap()
         let web = app.webViews.firstMatch
-        XCTAssertTrue(web.waitForExistence(timeout: 15))
+        XCTAssertTrue(web.waitForExistence(timeout: 30))
         // A returning shopper (answers saved in the web view's persistent store) skips the form.
         let feet = web.textFields["enter Height in feet"]
         let cta = web.buttons["Select Size"]
@@ -103,6 +108,29 @@ final class SizeChartFlowUITests: XCTestCase {
         if let expectSizeId { XCTAssertTrue(waitForLog("bmi_recommendation_sent sizeId=\(expectSizeId)")) }
         if let variant { XCTAssertTrue(waitForLog("bmi_selected_item variant=\(variant)")) }
         print("EVENT LOG:\n" + logLines().reversed().joined(separator: "\n"))
+    }
+
+    /// Web checkout attribution (case B) against the staging embed: get a recommendation, open the
+    /// test checkout page on https://checkout.example.com/, report the order with the purchase
+    /// script. The page captures the request instead of sending it; the payload must carry the
+    /// SDK's shopper ID as user_id and the product's recId in rec_ids.
+    func testWebCheckoutAttribution() {
+        launch(["-environment", "staging"])
+        runFlow(expectSizeId: nil, variant: nil)
+        // Let the size chart sheet finish dismissing and the page settle before tapping.
+        XCTAssertTrue(app.webViews.firstMatch.waitForNonExistence(timeout: 10))
+        sleep(3)
+        app.buttons["webCheckout"].firstMatch.tap()
+        let report = app.webViews.firstMatch.buttons["Report test order"]
+        if !report.waitForExistence(timeout: 30) { print("NO REPORT BUTTON:\n" + app.debugDescription) }
+        XCTAssertTrue(report.exists)
+        report.tap()
+        let result = app.staticTexts["checkoutResult"]
+        _ = result.waitForExistence(timeout: 15)
+        shot("web-checkout")
+        print("CHECKOUT:\n" + app.debugDescription)
+        XCTAssertTrue(result.exists)
+        XCTAssertTrue(result.label.hasPrefix("PASS"), result.label)
     }
 
     /// Swipe-dismiss → exactly one onClose, page closed through BoldMetricsEmbed.close().

@@ -202,6 +202,8 @@ public final class SSCSizeChartViewController: UIViewController {
 
     func handle(_ message: SSCMessage) {
         let event = SSCEvent(message)
+        // Before the callbacks, so a host reading SSCRecIDs from them sees this ID.
+        SSCRecIDs.record(event, productId: product.id, config: config)
         delegate?.sscDidReceive(event, message: message)
         callbacks.onEvent?(event, message)
 
