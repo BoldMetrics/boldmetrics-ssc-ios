@@ -31,6 +31,12 @@ enum EnvironmentChoice: String, CaseIterable, Identifiable {
     }
 }
 
+/// One cart line: what `trackPurchase` reports when the order is placed.
+struct CartItem {
+    let product: SSCProduct
+    let size: String
+}
+
 struct LogEntry: Identifiable {
     let id = UUID()
     let time = Date()
@@ -42,7 +48,8 @@ final class StoreModel: ObservableObject {
     @Published var productIndex = 0 { didSet { selectedSize = nil } }
     @Published var selectedSize: String?
     @Published var recommendedSize: String?
-    @Published var cartCount = 0
+    @Published var cart: [CartItem] = []
+    var cartCount: Int { cart.count }
     @Published var log: [LogEntry] = []
 
     // Debug drawer settings.
@@ -101,7 +108,7 @@ final class StoreModel: ObservableObject {
             onSelectSize: { [weak self] e in self?.select(e.sizeId) },
             onAddToCart: { [weak self] e in
                 self?.select(e.sizeId)
-                self?.cartCount += 1
+                self?.addToCart(size: e.sizeId)
             },
             onSelectedItem: { [weak self] item in
                 self?.addLog("  ↳ matched variant \(item.variantId ?? "none")")
@@ -121,9 +128,64 @@ final class StoreModel: ObservableObject {
     }
 
     func addToCart() {
-        guard selectedSize != nil else { return }
-        cartCount += 1
-        addLog("Added \(selectedSize ?? "") from the product page")
+        guard let size = selectedSize else { return }
+        addToCart(size: size)
+        addLog("Added \(size) from the product page")
+    }
+
+    func addToCart(size: String?) {
+        guard let product = fixture?.product else { return }
+        cart.append(CartItem(product: product, size: size ?? "ONE SIZE"))
+    }
+
+    /// Test orders go to the staging purchase endpoint only (Local uses staging too).
+    var canPlaceOrder: Bool { !cart.isEmpty && environment != .production }
+
+    /// What a native checkout does after the order succeeds: report it with `trackPurchase`.
+    /// The transaction ID is clearly fake so test orders are easy to find and ignore.
+    func placeOrder() {
+        guard canPlaceOrder else { return }
+        let transactionId = "sdk-test-ios-\(Int(Date().timeIntervalSince1970))"
+        let lines = Dictionary(grouping: cart) { "\($0.product.id)|\($0.size)" }.values.map { items in
+            let item = items[0]
+            let variant = item.product.variants.first { $0.size == item.size }
+            let variantId = variant?.id ?? "test-variant"
+            let msrp = item.product.price ?? 100
+            // Every field filled, with obviously fake values where the fixture has none.
+            return SSCPurchase(
+                productId: item.product.id,
+                category: item.product.type ?? "Test category",
+                size: item.size,
+                productName: item.product.title ?? item.product.id,
+                variantId: variantId,
+                variantSku: "TEST-SKU-\(variantId)",
+                quantity: items.count,
+                msrp: msrp,
+                salePrice: msrp - 10
+            )
+        }
+        let shipping = 4.99
+        let subtotal = lines.reduce(0) { $0 + ($1.salePrice ?? 0) * Double($1.quantity ?? 1) }
+        let order = SSCOrder(
+            transactionId: transactionId,
+            purchases: lines.sorted { $0.productId < $1.productId },
+            shippingPrice: shipping,
+            currency: "USD",
+            totalPrice: ((subtotal + shipping) * 100).rounded() / 100,
+            zip: "00000",
+            city: "Testville",
+            countryCode: "US"
+        )
+        addLog("trackPurchase \(transactionId) \(SSC.purchaseAttribution(config: config).jsonString)")
+        SSC.trackPurchase(order, config: config) { [weak self] result in
+            switch result {
+            case .success:
+                self?.addLog("trackPurchase \(transactionId): reported")
+                self?.cart.removeAll()
+            case .failure(let error):
+                self?.addLog("trackPurchase \(transactionId): failed \(error)")
+            }
+        }
     }
 
     static func describe(_ event: SSCEvent, _ message: SSCMessage) -> String {

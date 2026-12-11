@@ -54,6 +54,9 @@ public struct SSCConfig: Sendable {
     /// checkout page reports the order as on the web. Bare hosts only: a leading `.` is removed;
     /// URLs, IP addresses and empty entries are ignored. Empty (the default) turns it off.
     public var webCheckoutDomains: [String]
+    /// Where `SSC.trackPurchase` posts orders. Nil (the default) uses `environment.purchaseURL`:
+    /// production for `.production`, staging for `.staging` and `.custom`.
+    public var purchaseURL: URL?
 
     public init(
         client: String,
@@ -64,7 +67,8 @@ public struct SSCConfig: Sendable {
         productDelivery: SSCProductDelivery = .userScript,
         loadTimeout: TimeInterval = 10,
         debug: Bool = false,
-        webCheckoutDomains: [String] = []
+        webCheckoutDomains: [String] = [],
+        purchaseURL: URL? = nil
     ) {
         self.client = client
         self.environment = environment
@@ -75,6 +79,7 @@ public struct SSCConfig: Sendable {
         self.loadTimeout = loadTimeout
         self.debug = debug
         self.webCheckoutDomains = webCheckoutDomains
+        self.purchaseURL = purchaseURL
     }
 }
 

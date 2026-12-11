@@ -100,6 +100,22 @@ struct ProductPage: View {
             .buttonStyle(.borderedProminent)
             .disabled(model.selectedSize == nil)
 
+            // Native checkout (case A): the app reports the order with trackPurchase.
+            Button {
+                model.placeOrder()
+            } label: {
+                Label(model.cart.isEmpty ? "Place order (cart is empty)" : "Place order (\(model.cartCount))",
+                      systemImage: "creditcard")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(!model.canPlaceOrder)
+            .accessibilityIdentifier("placeOrder")
+            if model.environment == .production {
+                Text("Place order is off in Production: test orders go to staging only.")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+
             // Pushed like a checkout step; the test page lives in WebCheckout/.
             NavigationLink {
                 WebCheckoutScreen().environmentObject(model)
