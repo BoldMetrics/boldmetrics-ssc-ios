@@ -149,28 +149,34 @@ final class StoreModel: ObservableObject {
         let lines = Dictionary(grouping: cart) { "\($0.product.id)|\($0.size)" }.values.map { items in
             let item = items[0]
             let variant = item.product.variants.first { $0.size == item.size }
+            let variantId = variant?.id ?? "test-variant"
+            let msrp = item.product.price ?? 100
+            // Every field filled, with obviously fake values where the fixture has none.
             return SSCPurchase(
                 productId: item.product.id,
-                category: item.product.type ?? "",
+                category: item.product.type ?? "Test category",
                 size: item.size,
-                productName: item.product.title,
-                variantId: variant?.id,
+                productName: item.product.title ?? item.product.id,
+                variantId: variantId,
+                variantSku: "TEST-SKU-\(variantId)",
                 quantity: items.count,
-                msrp: item.product.price,
-                salePrice: item.product.price
+                msrp: msrp,
+                salePrice: msrp - 10
             )
         }
-        let total = lines.reduce(0) { $0 + ($1.salePrice ?? 0) * Double($1.quantity ?? 1) }
+        let shipping = 4.99
+        let subtotal = lines.reduce(0) { $0 + ($1.salePrice ?? 0) * Double($1.quantity ?? 1) }
         let order = SSCOrder(
             transactionId: transactionId,
             purchases: lines.sorted { $0.productId < $1.productId },
-            shippingPrice: 0,
+            shippingPrice: shipping,
             currency: "USD",
-            totalPrice: total,
+            totalPrice: ((subtotal + shipping) * 100).rounded() / 100,
+            zip: "00000",
+            city: "Testville",
             countryCode: "US"
         )
-        let recIds = SSCRecIDs.all()
-        addLog("trackPurchase \(transactionId) user_id=\(SSCAnonID.resolve()) rec_ids=\(recIds)")
+        addLog("trackPurchase \(transactionId) \(SSC.purchaseAttribution(config: config).jsonString)")
         SSC.trackPurchase(order, config: config) { [weak self] result in
             switch result {
             case .success:

@@ -199,6 +199,31 @@ Request body (`POST`, `Content-Type: application/json`):
 
 Endpoint by environment: `.production` posts to `https://web-api.boldmetrics.io/purchase`; `.staging` and `.custom` (a local embed page is a development setup) post to `https://web-api-staging.boldmetrics.io/purchase`. Set `purchaseURL` in the config to post somewhere else, e.g. a local purchase API. Test orders belong on staging: don't place test orders with a production config.
 
+### Reporting orders from your own servers
+
+If you send orders to Bold Metrics through your own server-side purchase feed instead of a purchase script, app orders need the same attribution values `trackPurchase` adds. Get them when the order is placed, attach them to the order, and pass them through your feed with the order:
+
+```swift
+let attribution = SSC.purchaseAttribution()
+attribution.userId      // shopper ID, bare lower-case UUID
+attribution.recIds      // [productId: recId], every stored recommendation ID
+attribution.jsonObject  // [String: Any] with the snake_case keys below, for JSONSerialization
+attribution.jsonString  // the same as a JSON string
+```
+
+```json
+{
+  "user_id": "0f8e6c1a-1b2c-4d3e-8f90-123456789abc",
+  "rec_ids": { "Mens Nano Vest": { "rec_id": "<recId>" } },
+  "platform": "ios",
+  "sdk_version": "0.1.0"
+}
+```
+
+These are exactly the keys and shapes `trackPurchase` puts in its request, so your feed can send them as the order's `user_id`, `rec_ids`, `platform` and `sdk_version`. `rec_ids` is `{}` when the shopper saw no recommendation. The call is synchronous, never throws, sends nothing, and works whether or not the size chart was ever opened; it uses your own shopper ID if the config has `anonId`.
+
+Use it **instead of** `trackPurchase` for these orders, never both: an order reported from your servers and by the app is counted twice.
+
 ### Web checkout (B)
 
 ```swift
@@ -235,7 +260,7 @@ Don't also call `trackPurchase` for these orders (see above).
 
 ### Privacy
 
-`trackPurchase` sends the order you pass (items, prices, and the shipping zip, city and country if you set them) with the anonymous shopper ID and recommendation IDs, to measure how size recommendations affect purchases. The privacy manifest declares this as **purchase history**, linked to the user (your order ID can identify the shopper in your own systems), not used for tracking, purpose **analytics**. If you pass `zip` or `city`, consider whether your app's privacy label should also cover that part of the shipping address.
+`purchaseAttribution()` only returns values; what your servers send with them is up to you. `trackPurchase` sends the order you pass (items, prices, and the shipping zip, city and country if you set them) with the anonymous shopper ID and recommendation IDs, to measure how size recommendations affect purchases. The privacy manifest declares this as **purchase history**, linked to the user (your order ID can identify the shopper in your own systems), not used for tracking, purpose **analytics**. If you pass `zip` or `city`, consider whether your app's privacy label should also cover that part of the shipping address.
 
 With web checkout (B) the cookies stay on the device until your checkout page's purchase script sends them with the order, as it does on your website; the SDK itself sends nothing for it. `UserDefaults` (where the IDs are kept) is declared too.
 
@@ -266,7 +291,7 @@ The SDK adds `platform=ios`, `sdk_version` and `bridge=1` to the embed URL.
 
 ### Placing a test order in the example
 
-**Place order** on the product page reports the cart with `SSC.trackPurchase`, the way a native checkout would, with a transaction ID of the form `sdk-test-ios-<unix time>`, and logs the result in the event log. Add something to the cart first (from the product page or the size chart). The button is off when the environment is Production, so test orders only reach the staging endpoint (Local posts to staging too).
+**Place order** on the product page reports the cart with `SSC.trackPurchase`, the way a native checkout would, with a transaction ID of the form `sdk-test-ios-<unix time>` and every order and item field filled (fake values such as zip `00000` and city `Testville`), and logs the attribution values and the result in the event log. Add something to the cart first (from the product page or the size chart). The button is off when the environment is Production, so test orders only reach the staging endpoint (Local posts to staging too).
 
 ### Web checkout in the example
 

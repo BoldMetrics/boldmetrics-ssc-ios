@@ -99,6 +99,11 @@ final class SizeChartFlowUITests: XCTestCase {
         if addToCart.waitForExistence(timeout: 15) {
             if !addToCart.isHittable { web.swipeUp() }
             addToCart.tap()
+            // A returning shopper lands on the result while the page is still settling, and the
+            // first tap can be lost. Tap once more if nothing happened.
+            if !waitForLog("bmi_add_to_cart", timeout: 5), addToCart.exists {
+                addToCart.tap()
+            }
         }
         sleep(3)
         shot("flow-3-after-cart-\(name)")

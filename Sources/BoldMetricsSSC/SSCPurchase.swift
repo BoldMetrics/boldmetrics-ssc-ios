@@ -92,6 +92,45 @@ public enum SSCPurchaseError: Error, Equatable, Sendable {
     case http(statusCode: Int, body: String)
 }
 
+/// The attribution values the SDK adds to an order: the shopper ID and the recommendation IDs it
+/// holds, plus the platform and SDK version. `SSC.trackPurchase` adds exactly these; use
+/// `SSC.purchaseAttribution()` to attach them to an order you report from your own servers instead.
+public struct SSCPurchaseAttribution: Equatable, Sendable {
+    /// The shopper ID: the bare, lower-case UUID the SDK sends to the size chart as `anon_id`.
+    public let userId: String
+    /// Product ID → recommendation ID, every one the SDK has stored (see `SSCRecIDs`).
+    public let recIds: [String: String]
+    /// `"ios"`.
+    public let platform: String
+    /// The SDK version, e.g. `"0.1.0"`.
+    public let sdkVersion: String
+
+    public init(userId: String, recIds: [String: String], platform: String, sdkVersion: String) {
+        self.userId = userId
+        self.recIds = recIds
+        self.platform = platform
+        self.sdkVersion = sdkVersion
+    }
+
+    /// The four fields with the keys and shapes `trackPurchase` sends:
+    /// `user_id`, `rec_ids` (`{ "<product id>": { "rec_id": "<recId>" } }`, `{}` when none),
+    /// `platform` and `sdk_version`. Ready for `JSONSerialization`.
+    public var jsonObject: [String: Any] {
+        [
+            "user_id": userId,
+            "rec_ids": SSCRecIDs.entries(recIds),
+            "platform": platform,
+            "sdk_version": sdkVersion,
+        ]
+    }
+
+    /// `jsonObject` as a JSON string (keys sorted, `/` not escaped), e.g.
+    /// `{"platform":"ios","rec_ids":{"Mens Nano Vest":{"rec_id":"…"}},"sdk_version":"0.1.0","user_id":"…"}`.
+    public var jsonString: String {
+        SSCWebCheckout.json(jsonObject)
+    }
+}
+
 extension SSCEnvironment {
     /// Purchase endpoints, one per environment. Kept here only.
     static let productionPurchaseURL = URL(string: "https://web-api.boldmetrics.io/purchase")!
@@ -122,21 +161,29 @@ enum SSCPurchaseTracker {
         try await URLSession.shared.data(for: request)
     }
 
-    /// The request body: snake_case keys, nil fields left out.
+    /// The attribution values for `config` (nil: no host shopper ID, so the stored one).
+    static func attribution(config: SSCConfig?, defaults: UserDefaults = .standard) -> SSCPurchaseAttribution {
+        SSCPurchaseAttribution(
+            userId: SSCAnonID.resolve(hostId: config?.anonId, defaults: defaults),
+            recIds: SSCRecIDs.all(defaults: defaults),
+            platform: platform,
+            sdkVersion: SSC.sdkVersion
+        )
+    }
+
+    /// The request body: snake_case keys, nil fields left out. `user_id`, `rec_ids`, `platform` and
+    /// `sdk_version` come from `attribution(config:)`, the same values `SSC.purchaseAttribution()` returns.
     static func payload(order: SSCOrder, config: SSCConfig, defaults: UserDefaults = .standard) -> [String: Any] {
         var body: [String: Any] = [
             "client_id": config.client,
             "transaction_id": order.transactionId,
-            "user_id": SSCAnonID.resolve(hostId: config.anonId, defaults: defaults),
-            "rec_ids": SSCRecIDs.entries(SSCRecIDs.all(defaults: defaults)),
             "is_shopify": false,
-            "platform": platform,
-            "sdk_version": SSC.sdkVersion,
             "purchases": order.purchases.map(payload(purchase:)),
         ]
-        body["shipping_price"] = order.shippingPrice
+        body.merge(attribution(config: config, defaults: defaults).jsonObject) { _, new in new }
+        body["shipping_price"] = number(order.shippingPrice)
         body["currency"] = order.currency
-        body["total_price"] = order.totalPrice
+        body["total_price"] = number(order.totalPrice)
         body["zip"] = order.zip
         body["city"] = order.city
         body["country_code"] = order.countryCode
@@ -153,9 +200,20 @@ enum SSCPurchaseTracker {
         item["variant_id"] = purchase.variantId
         item["variant_sku"] = purchase.variantSku
         item["quantity"] = purchase.quantity
-        item["msrp"] = purchase.msrp
-        item["sale_price"] = purchase.salePrice
+        item["msrp"] = number(purchase.msrp)
+        item["sale_price"] = number(purchase.salePrice)
         return item
+    }
+
+    /// An amount as JSON writes it best: `JSONSerialization` on iOS can write a `Double` with 17
+    /// significant digits (`4.99` as `4.9900000000000002`), so a finite value goes through the
+    /// `Decimal` of its shortest round-trip description, which is written as is (`4.99`, `129`).
+    /// NaN and infinity are kept as `Double` so the order is rejected as invalid.
+    static func number(_ value: Double?) -> Any? {
+        guard let value else { return nil }
+        guard value.isFinite, let decimal = Decimal(string: "\(value)", locale: Locale(identifier: "en_US_POSIX"))
+        else { return value }
+        return decimal
     }
 
     static func validate(_ order: SSCOrder) -> SSCPurchaseError? {
@@ -253,6 +311,18 @@ public extension SSC {
             guard let completion else { return }
             DispatchQueue.main.async { completion(result) }
         }
+    }
+
+    /// The attribution values `trackPurchase` adds to an order, for an order you report from your
+    /// own servers (a server-side purchase feed) instead of with `trackPurchase`: attach them to the
+    /// order when it's placed and pass them through your feed. Use one or the other for an order,
+    /// never both.
+    ///
+    /// Synchronous and never throws; works whether or not the size chart was ever opened. Uses
+    /// `config`, else the global config, for your own shopper ID (`anonId`); with neither it
+    /// returns the SDK's stored shopper ID.
+    static func purchaseAttribution(config: SSCConfig? = nil) -> SSCPurchaseAttribution {
+        SSCPurchaseTracker.attribution(config: config ?? SSC.config)
     }
 
     /// `async` form of `trackPurchase(_:config:completion:)`. Returns the result instead of throwing.

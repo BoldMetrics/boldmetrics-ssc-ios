@@ -130,7 +130,40 @@ final class PurchaseTests: XCTestCase {
         let raw = String(decoding: try XCTUnwrap(request.httpBody), as: UTF8.self)
         XCTAssertTrue(raw.contains("\"sale_price\":59.95"), raw)
         XCTAssertTrue(raw.contains("\"total_price\":124.89"), raw)
-        XCTAssertTrue(raw.contains("\"msrp\":129"), raw)
+        XCTAssertTrue(raw.contains("\"msrp\":129,"), raw)
+        XCTAssertTrue(raw.contains("\"shipping_price\":4.99,"), raw)
+    }
+
+    /// iOS's JSONSerialization writes some doubles with 17 digits (4.99 → 4.9900000000000002).
+    func testAmountsAreWrittenShortest() async throws {
+        let amounts: [Double] = [4.99, 123.99, 0.1, 19.95, 1234.56, 129, 0, 1e-7]
+        for amount in amounts {
+            let order = SSCOrder(
+                transactionId: "order-1",
+                purchases: [SSCPurchase(productId: "p", category: "c", size: "M", msrp: amount, salePrice: amount)],
+                shippingPrice: amount, totalPrice: amount
+            )
+            let stub = StubTransport([])
+            _ = await SSCPurchaseTracker.send(order, config: config(), defaults: defaults, transport: stub.transport)
+            let raw = String(decoding: try XCTUnwrap(stub.requests.first?.httpBody), as: UTF8.self)
+            let body = try stub.body()
+            for key in ["shipping_price", "total_price"] {
+                XCTAssertEqual((body[key] as? NSNumber)?.doubleValue, amount, "\(key) \(amount): \(raw)")
+            }
+        }
+        let stub = StubTransport([])
+        let order = SSCOrder(transactionId: "o", purchases: minimalOrder.purchases, shippingPrice: 4.99, totalPrice: 123.99)
+        _ = await SSCPurchaseTracker.send(order, config: config(), defaults: defaults, transport: stub.transport)
+        let raw = String(decoding: try XCTUnwrap(stub.requests.first?.httpBody), as: UTF8.self)
+        XCTAssertTrue(raw.contains("\"shipping_price\":4.99,"), raw)
+        XCTAssertTrue(raw.contains("\"total_price\":123.99,"), raw)
+        for (amount, text) in [(0.1, "0.1"), (19.95, "19.95"), (1234.56, "1234.56"), (129.0, "129"), (0.0, "0")] {
+            let order = SSCOrder(transactionId: "o", purchases: minimalOrder.purchases, shippingPrice: amount)
+            let stub = StubTransport([])
+            _ = await SSCPurchaseTracker.send(order, config: config(), defaults: defaults, transport: stub.transport)
+            let raw = String(decoding: try XCTUnwrap(stub.requests.first?.httpBody), as: UTF8.self)
+            XCTAssertTrue(raw.contains("\"shipping_price\":\(text),"), raw)
+        }
     }
 
     func testOptionalFieldsAreOmittedAndRecIdsEmpty() async throws {
@@ -164,6 +197,58 @@ final class PurchaseTests: XCTestCase {
         let stub = StubTransport([])
         _ = await SSCPurchaseTracker.send(minimalOrder, config: config(), defaults: defaults, transport: stub.transport)
         XCTAssertEqual((try stub.body()["rec_ids"] as? [String: Any])?.count, 0)
+    }
+
+    // MARK: - Attribution helper
+
+    /// One source of truth: the helper's JSON is exactly the matching part of the trackPurchase body.
+    func testAttributionEqualsTrackPurchaseFields() async throws {
+        SSCRecIDs.store("rec-mens", productId: "Mens Nano Vest", defaults: defaults)
+        SSCRecIDs.store("rec-kids", productId: "Kids Test Product", defaults: defaults)
+        let cfg = config(anonId: shopper)
+        let stub = StubTransport([])
+        _ = await SSCPurchaseTracker.send(fullOrder, config: cfg, defaults: defaults, transport: stub.transport)
+        let body = try stub.body()
+
+        let attribution = SSCPurchaseTracker.attribution(config: cfg, defaults: defaults)
+        let helper = attribution.jsonObject
+        XCTAssertEqual(Set(helper.keys), ["user_id", "rec_ids", "platform", "sdk_version"])
+        let subset = body.filter { helper.keys.contains($0.key) }
+        XCTAssertEqual(NSDictionary(dictionary: subset), NSDictionary(dictionary: helper))
+        // The string form parses back to the same object.
+        let parsed = try JSONSerialization.jsonObject(with: Data(attribution.jsonString.utf8)) as? [String: Any]
+        XCTAssertEqual(NSDictionary(dictionary: try XCTUnwrap(parsed)), NSDictionary(dictionary: subset))
+    }
+
+    func testAttributionValues() {
+        SSCRecIDs.store("rec-mens", productId: "Mens Nano Vest", defaults: defaults)
+        let attribution = SSCPurchaseTracker.attribution(config: config(anonId: shopper), defaults: defaults)
+        XCTAssertEqual(attribution, SSCPurchaseAttribution(
+            userId: shopper.lowercased(), recIds: ["Mens Nano Vest": "rec-mens"], platform: "ios", sdkVersion: SSC.sdkVersion
+        ))
+        XCTAssertEqual(
+            attribution.jsonString,
+            "{\"platform\":\"ios\",\"rec_ids\":{\"Mens Nano Vest\":{\"rec_id\":\"rec-mens\"}},\"sdk_version\":\"\(SSC.sdkVersion)\",\"user_id\":\"\(shopper.lowercased())\"}"
+        )
+    }
+
+    /// No config at all and no recommendation yet: still the stored shopper ID and an empty map.
+    func testAttributionWithoutConfigOrRecommendations() {
+        let attribution = SSCPurchaseTracker.attribution(config: nil, defaults: defaults)
+        XCTAssertEqual(attribution.userId, SSCAnonID.stored(defaults: defaults))
+        XCTAssertNotNil(UUID(uuidString: attribution.userId))
+        XCTAssertEqual(attribution.userId, attribution.userId.lowercased())
+        XCTAssertEqual(attribution.recIds, [:])
+        XCTAssertTrue(attribution.jsonString.contains("\"rec_ids\":{}"), attribution.jsonString)
+    }
+
+    func testPublicHelperNeverNeedsConfig() {
+        let attribution = SSC.purchaseAttribution(config: SSCConfig(client: "bmi", anonId: shopper))
+        XCTAssertEqual(attribution.userId, shopper.lowercased())
+        XCTAssertEqual(attribution.platform, "ios")
+        XCTAssertEqual(attribution.sdkVersion, SSC.sdkVersion)
+        let fallback = SSC.purchaseAttribution()
+        XCTAssertNotNil(UUID(uuidString: fallback.userId))
     }
 
     // MARK: - Endpoint
